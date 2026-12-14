@@ -348,6 +348,8 @@ internal sealed class TrayApp : ApplicationContext
         else
             items.Add(new ToolStripMenuItem(Strings.Current.Start, null, (_, _) => Try(() => manager.Start(id))) { Enabled = state.Status != ServerStatus.PortInUse });
         items.Add(new ToolStripMenuItem(Strings.Current.Restart, null, (_, _) => Try(() => manager.Restart(id))));
+        if (manager.InstallPlanFor(id) is { } plan)
+            items.Add(new ToolStripMenuItem(Strings.Current.InstallDependencies + "…", null, (_, _) => ConfirmInstall(server, plan)));
         items.Add(new ToolStripMenuItem(Strings.Current.OpenInBrowser, null, (_, _) => { if (server.OpenUrl is { } url) AboutWindow.Open(url); }) { Enabled = server.OpenUrl is not null });
         items.Add(new ToolStripSeparator());
         items.Add(new ToolStripMenuItem(Strings.Current.ViewLogs, null, (_, _) => LogWindow.ShowFor(manager, server)));
@@ -373,6 +375,21 @@ internal sealed class TrayApp : ApplicationContext
         var answer = MessageBox.Show(Strings.Current.RemoveMessage,
             Strings.F(Strings.Current.RemoveTitle, server.Name), MessageBoxButtons.OKCancel, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2);
         if (answer == DialogResult.OK) Try(() => manager.Remove(server.Id));
+    }
+
+    /// Shows what would run and what requirements.txt lists, and installs only after OK.
+    internal void ConfirmInstall(ServerConfig server, InstallPlan plan)
+    {
+        var commands = string.Join("\n", plan.Steps.Select(step => string.Join(" ", step.Select(Spawner.Quote))));
+        var listed = string.Join("\n", plan.Requirements.Take(8).Select(l => l.Length > 80 ? l.Substring(0, 80) : l));
+        if (plan.Requirements.Count > 8) listed += "\n…";
+        var message = Strings.F(Strings.Current.FolderLine, server.Cwd) + "\n\n" + commands;
+        if (server.Env.Count > 0) message += "\n" + Strings.F(Strings.Current.EnvironmentLine, string.Join(", ", server.Env.Keys.OrderBy(k => k, StringComparer.Ordinal)));
+        message += "\n\n" + Strings.Current.InstallLists + "\n" + listed + "\n\n" + Strings.Current.InstallWarning;
+        if (plan.NewCommand is { } newCommand) message += "\n\n" + Strings.F(Strings.Current.InstallNewCommand, newCommand);
+        var answer = MessageBox.Show(message, Strings.F(Strings.Current.InstallTitle, server.Name),
+            MessageBoxButtons.OKCancel, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2);
+        if (answer == DialogResult.OK) manager.InstallDependencies(server, plan);
     }
 
     internal void ConfirmEnd(ServerConfig server, ServerState state, int pid)

@@ -499,14 +499,18 @@ internal sealed class TrayPanel : Form
         var detailFont = f.SmallMedium;
         var detailHeight = link is not null ? Measure("x", detailFont).Height
             : Math.Min(Measure(detail, detailFont, textWidth, wrap: true).Height, 2 * Measure("x", detailFont).Height);
-        var height = Math.Max(button, nameHeight + S(2) + detailHeight);
+        var textHeight = nameHeight + S(2) + detailHeight;
+        var plan = manager.InstallPlanFor(id);
+        var installHeight = plan is null ? 0 : S(6) + S(26);
+        var height = Math.Max(button, textHeight) + installHeight;
         if (g is null && !register) return height;
 
         var color = StatusColor(state.Status);
-        var textTop = y + (height - nameHeight - S(2) - detailHeight) / 2;
+        var rowHeight = height - installHeight;
+        var textTop = y + (rowHeight - textHeight) / 2;
         if (g is not null)
         {
-            StatusIcon(g, state.Status, new Rectangle(x, y, S(22), height), color);
+            StatusIcon(g, state.Status, new Rectangle(x, y, S(22), rowHeight), color);
             Label(g, server.Name, f.Bold, colors.Text, new Rectangle(textX, textTop, textWidth, nameHeight), TextFormatFlags.EndEllipsis | TextFormatFlags.SingleLine);
         }
         var detailRect = new Rectangle(textX, textTop + nameHeight + S(2), textWidth, detailHeight);
@@ -525,7 +529,7 @@ internal sealed class TrayPanel : Form
 
         // Quiet grey buttons, so the status colors stand out. Restart only while it's running.
         var bx = x + width - buttonsWidth;
-        var by = y + (height - button) / 2;
+        var by = y + (rowHeight - button) / 2;
         if (state.Status == ServerStatus.Running)
         {
             CircleButton(g, new Rectangle(bx, by, button, button), Glyphs.Restart, colors.Text, colors.Control, true, Strings.Current.Restart,
@@ -541,6 +545,12 @@ internal sealed class TrayPanel : Form
         bx += button + gap;
         var more = new Rectangle(bx, by, button, button);
         CircleButton(g, more, Glyphs.More, colors.Text, colors.Control, true, Strings.Current.ServerMenu, () => DropMenu(more, ServerItems(server)), list: register);
+        if (plan is not null)
+        {
+            var label = Strings.Current.InstallDependencies;
+            var install = new Rectangle(textX, y + rowHeight + S(6), Math.Min(Measure(label, f.SmallBold).Width + S(22), x + width - textX), S(26));
+            TintButton(g, install, label, colors.Accent, () => { HideNow(); app.ConfirmInstall(server, plan); }, list: register);
+        }
         return height;
     }
 

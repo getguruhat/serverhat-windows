@@ -64,6 +64,10 @@ scoop install guruhat/serverhat
 
 Update later with `scoop update serverhat`.
 
+**Install dependencies:** when a Python server stops on a missing module and its folder has a
+`requirements.txt`, ServerHat offers to install it. After you confirm, it creates the project's
+`.venv`, installs that file into it, points the server at it and starts it again.
+
 Windows 11 may hide new notification-area icons behind the **^** arrow. Drag the globe onto
 the taskbar, or turn ServerHat on under **Settings › Personalization › Taskbar › Other system
 tray icons**.

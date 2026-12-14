@@ -180,6 +180,8 @@ internal static class SmokeTest
         Check((await Send("PATCH", "/v1/servers/smoke", "{\"id\":\"renamed\"}")).Status == 400, "the id can't be changed");
         Check((await Send("DELETE", "/v1/servers/crash")).Body.Contains("\"removed\" : \"crash\""), "DELETE removes a server");
 
+        await InstallMissingModule(manager, root);
+
         // Importing .claude/launch.json.
         var project = Path.Combine(root, "project");
         Directory.CreateDirectory(Path.Combine(project, ".claude"));
@@ -219,6 +221,48 @@ internal static class SmokeTest
 
         try { Registry.CurrentUser.DeleteSubKeyTree(Settings.Key, false); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
         try { Directory.Delete(root, true); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+    }
+
+    /// A Python server that stops on a missing module, then "Install dependencies": a venv,
+    /// pip install from requirements.txt, and a restart. The package is a wheel made here, so
+    /// nothing is downloaded.
+    private static async Task InstallMissingModule(ServerManager manager, string root)
+    {
+        var folder = Path.Combine(root, "python app");
+        Directory.CreateDirectory(folder);
+        File.WriteAllText(Path.Combine(folder, "wheel.py"), string.Join("\n",
+            "import zipfile",
+            "d = 'hatdemo-1.0.dist-info/'",
+            "with zipfile.ZipFile('hatdemo-1.0-py3-none-any.whl', 'w') as z:",
+            "    z.writestr('hatdemo/__init__.py', 'OK = \\'hatdemo imported\\'\\n')",
+            "    z.writestr(d + 'METADATA', 'Metadata-Version: 2.1\\nName: hatdemo\\nVersion: 1.0\\n')",
+            "    z.writestr(d + 'WHEEL', 'Wheel-Version: 1.0\\nRoot-Is-Purelib: true\\nTag: py3-none-any\\n')",
+            "    z.writestr(d + 'RECORD', '')"));
+        using (var python = Process.Start(new ProcessStartInfo("python", "wheel.py") { WorkingDirectory = folder, UseShellExecute = false, CreateNoWindow = true })!)
+            python.WaitForExit();
+        File.WriteAllText(Path.Combine(folder, "requirements.txt"), "./hatdemo-1.0-py3-none-any.whl\n");
+        File.WriteAllText(Path.Combine(folder, "app.py"), "import time, hatdemo\nprint(hatdemo.OK, flush=True)\ntime.sleep(60)\n");
+
+        manager.Add(new ServerConfig
+        {
+            Id = "py", Name = "Py", Command = "python", Args = ["app.py"], Cwd = folder,
+            Env = new Dictionary<string, string> { ["PIP_NO_INDEX"] = "1", ["PIP_DISABLE_PIP_VERSION_CHECK"] = "1" },
+        }, approvedByUser: true);
+        manager.Start("py");
+        await Until("py", "crashed", 30);
+        var plan = manager.InstallPlanFor("py");
+        Check(plan is { Steps.Count: 2 } && plan.NewCommand == Dependencies.VenvPython, "a missing module offers Install dependencies");
+        if (plan is null) return;
+        manager.InstallDependencies(manager.Server("py")!, plan);
+        await Until("py", "running", 120);
+        await Task.Delay(1000);
+        var lines = manager.Log("py").Lines.ToList();
+        Check(lines.Contains("hatdemo imported"), "after installing, the server runs from .venv:\n" + string.Join("\n", lines.Skip(Math.Max(0, lines.Count - 8))));
+        Check(manager.Server("py")!.Command == Dependencies.VenvPython && !manager.NeedsApproval("py"), "the server's command is the venv's python, still approved");
+        Check(manager.InstallPlanFor("py") is null, "no button once it runs");
+        manager.Stop("py");
+        await Until("py", "stopped", 20);
+        manager.Remove("py");
     }
 
     private static async Task Approval(ServerManager manager, Dictionary<string, int> notified)
